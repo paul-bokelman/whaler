@@ -14,7 +14,16 @@ enum Main {
     }
 }
 
+/// Keeps Whaler alive in the menu bar after the main window closes
+/// (SwiftUI otherwise quits a single-window app with its last window).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+
 struct WhalerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = DockerStore.shared
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 

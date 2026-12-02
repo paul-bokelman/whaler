@@ -16,6 +16,8 @@ struct CommandPalette: View {
         let symbol: String
         let tint: Color
         let keywords: String
+        /// Container rows show the shared status glyph instead of `symbol`.
+        var container: ContainerSummary? = nil
         let run: @MainActor () -> Void
     }
 
@@ -69,9 +71,14 @@ struct CommandPalette: View {
 
     private func row(_ command: Command, isHighlighted: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: command.symbol)
-                .foregroundStyle(command.tint)
-                .frame(width: 20)
+            Group {
+                if let container = command.container {
+                    StatusIndicator(container: container, size: 12)
+                } else {
+                    Image(systemName: command.symbol).foregroundStyle(command.tint)
+                }
+            }
+            .frame(width: 20)
             Text(command.title).lineLimit(1)
             Text(command.subtitle)
                 .foregroundStyle(.secondary)
@@ -108,8 +115,8 @@ struct CommandPalette: View {
         for container in store.containers {
             let place = container.project.map { "\($0) · " } ?? ""
             list.append(Command(id: "open-\(container.id)", title: container.displayName, subtitle: place + container.statusLabel,
-                                symbol: container.state == .running ? "circle.fill" : "circle", tint: container.statusColor,
-                                keywords: "\(container.name) \(container.image)") {
+                                symbol: container.statusSymbol, tint: container.statusColor,
+                                keywords: "\(container.name) \(container.image)", container: container) {
                 model.show(container: container.id)
             })
             let actions: [ContainerAction] = container.state.isActive ? [.restart, .stop] : [.start]

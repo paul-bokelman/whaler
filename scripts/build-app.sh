@@ -52,4 +52,6 @@ if [[ "${1:-}" == "--install" ]]; then
   rm -rf /Applications/Whaler.app
   cp -R "$APP" /Applications/
   echo "Installed to /Applications/Whaler.app"
+  # Relaunch into the menu bar without a window or taking focus.
+  open -g -a /Applications/Whaler.app --args --background
 fi

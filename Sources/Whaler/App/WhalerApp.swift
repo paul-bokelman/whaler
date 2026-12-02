@@ -35,9 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? SMAppService.mainApp.register()
         }
 
-        // Opened at login: stay in the menu bar instead of opening the window.
+        // Opened at login (or relaunched quietly after an update): stay in
+        // the menu bar instead of opening the window.
         let event = NSAppleEventManager.shared().currentAppleEvent
-        guard event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem else { return }
+        let atLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        guard atLogin || WhalerApp.launchedInBackground else { return }
         DispatchQueue.main.async {
             for window in NSApp.windows where window.identifier?.rawValue.contains("main") == true {
                 window.close()
@@ -47,6 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct WhalerApp: App {
+    /// `--background`: start in the menu bar only (used by build-app.sh --install).
+    static let launchedInBackground = CommandLine.arguments.contains("--background")
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = DockerStore.shared
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
@@ -62,6 +67,7 @@ struct WhalerApp: App {
                 .frame(minWidth: 900, minHeight: 520)
         }
         .defaultSize(width: 1240, height: 780)
+        .defaultLaunchBehavior(WhalerApp.launchedInBackground ? .suppressed : .automatic)
         .commands { WhalerCommands(store: store) }
 
         MenuBarExtra(isInserted: $showMenuBarExtra) {

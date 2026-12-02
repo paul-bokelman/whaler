@@ -47,8 +47,8 @@ struct MainWindow: View {
         .sheet(isPresented: $model.showPalette) { CommandPalette() }
         .removalConfirmation()
         .background(VisibilityReporter { store.setSurface("main", visible: $0) })
-        .onAppear { NSApp.setActivationPolicy(.regular) }
-        .onDisappear { NSApp.setActivationPolicy(.accessory) }
+        .onAppear { AppPresence.shown("main") }
+        .onDisappear { AppPresence.hidden("main") }
         .onChange(of: model.sidebar) { model.search = "" }
     }
 
@@ -162,7 +162,6 @@ struct EngineCard: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 7, height: 7)
-                    .shadow(color: dotColor.opacity(0.6), radius: 3)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(name)
@@ -239,10 +238,10 @@ struct EngineCard: View {
     }
 
     private var dotColor: Color {
-        if store.engineTask != nil { return Theme.warning }
+        if store.engineTask != nil { return Theme.inFlight }
         return switch store.connection {
         case .connected: Theme.running
-        case .connecting: Theme.warning
+        case .connecting: Theme.inFlight
         case .disconnected: Theme.failure
         }
     }

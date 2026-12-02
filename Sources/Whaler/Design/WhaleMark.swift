@@ -91,7 +91,6 @@ struct WhaleBadge: View {
                     .padding(size * 0.18)
             }
             .frame(width: size, height: size)
-            .shadow(color: Theme.ocean.opacity(0.35), radius: size * 0.12, y: size * 0.05)
             .accessibilityHidden(true)
     }
 }

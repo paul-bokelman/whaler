@@ -13,12 +13,14 @@ enum Theme {
     static let brandGradient = LinearGradient(colors: [sky, ocean], startPoint: .top, endPoint: .bottom)
 
     // MARK: Status (reserved: never used for data series)
+    // Same tones as woolview: plain system colors, drawn flat.
 
-    static let running = Color(red: 0.20, green: 0.78, blue: 0.47)
-    static let warning = Color(red: 0.98, green: 0.62, blue: 0.10)
-    static let failure = Color(red: 0.94, green: 0.33, blue: 0.31)
-    static let paused = Color(red: 0.42, green: 0.50, blue: 0.98)
-    static let idle = Color.secondary.opacity(0.55)
+    static let running = Color.green
+    /// Something is changing: starting, restarting, connecting.
+    static let inFlight = Color.orange
+    static let warning = Color.yellow
+    static let failure = Color.red
+    static let idle = Color.secondary
 
     // MARK: Data series
     // Validated (dataviz validate_palette.js): CPU/memory and in/out pairs pass
@@ -45,26 +47,25 @@ enum Theme {
 
     /// Memory against a real limit: calm until it's nearly full.
     static func memoryTint(_ fraction: Double) -> Color {
-        fraction >= 0.95 ? failure : fraction >= 0.8 ? warning : memory
+        fraction >= 0.95 ? failure : fraction >= 0.8 ? .orange : memory
     }
 }
 
 extension ContainerSummary {
-    /// Filled = live, hollow = stopped, triangle = degraded, octagon = error.
+    /// Woolview's glyphs: check = fine, arrows = in flight, triangle =
+    /// degraded, cross = failed; neutral states in secondary.
     var statusSymbol: String {
         switch state {
         case .running:
             switch health {
             case .unhealthy: "exclamationmark.triangle.fill"
-            case .starting: "circle.dashed"
-            case .healthy: "checkmark.circle.fill"
-            case .none: "circle.fill"
+            case .starting: "arrow.triangle.2.circlepath.circle.fill"
+            default: "checkmark.circle.fill"
             }
         case .paused: "pause.circle.fill"
-        case .restarting: "arrow.trianglehead.2.clockwise.rotate.90"
-        case .removing: "minus.circle.fill"
-        case .dead: "xmark.octagon.fill"
-        case .exited: exitedWithError ? "xmark.octagon.fill" : "stop.circle"
+        case .restarting, .removing: "arrow.triangle.2.circlepath.circle.fill"
+        case .dead: "xmark.circle.fill"
+        case .exited: exitedWithError ? "xmark.circle.fill" : "stop.circle.fill"
         case .created, .unknown: "circle.dashed"
         }
     }
@@ -74,14 +75,13 @@ extension ContainerSummary {
         case .running:
             switch health {
             case .unhealthy: Theme.warning
-            case .starting: Theme.idle
+            case .starting: Theme.inFlight
             default: Theme.running
             }
-        case .paused: Theme.paused
-        case .restarting, .removing: Theme.warning
+        case .restarting, .removing: Theme.inFlight
         case .dead: Theme.failure
         case .exited: exitedWithError ? Theme.failure : Theme.idle
-        case .created, .unknown: Theme.idle
+        case .paused, .created, .unknown: Theme.idle
         }
     }
 

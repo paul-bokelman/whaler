@@ -6,7 +6,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(nsImage: WhaleMark.menuBarImage(
-            count: store.isConnected && store.runningCount > 0 ? store.runningCount : nil,
+            count: nil,
             dimmed: !store.isConnected
         ))
     }
@@ -15,6 +15,7 @@ struct MenuBarLabel: View {
 struct MenuBarView: View {
     @Environment(DockerStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var showStopped = false
     @State private var contentHeight: CGFloat = 0
 
@@ -85,10 +86,10 @@ struct MenuBarView: View {
     }
 
     private var engineColor: Color {
-        if store.engineTask != nil { return Theme.warning }
+        if store.engineTask != nil { return Theme.inFlight }
         switch store.connection {
         case .connected: return Theme.running
-        case .connecting: return Theme.warning
+        case .connecting: return Theme.inFlight
         case .disconnected: return Theme.failure
         }
     }
@@ -235,10 +236,11 @@ struct MenuBarView: View {
                     .help("Stop the Colima VM")
                     .disabled(store.engineTask != nil)
             }
-            SettingsLink {
-                Label("Settings", systemImage: "gearshape")
+            Button("Settings", systemImage: "gearshape") {
+                AppPresence.showSettings(using: openSettings)
             }
             .labelStyle(.iconOnly)
+            .keyboardShortcut(",")
             .help("Settings")
             Button("Quit Whaler", systemImage: "xmark.circle") { NSApp.terminate(nil) }
                 .labelStyle(.iconOnly)

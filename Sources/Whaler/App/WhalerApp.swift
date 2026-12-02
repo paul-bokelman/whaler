@@ -79,8 +79,10 @@ struct WhalerApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView()
-                .environment(store)
+            SettingsScene {
+                SettingsView()
+                    .environment(store)
+            }
         }
     }
 }

@@ -22,8 +22,6 @@ struct StatusIndicator: View {
                     .font(.system(size: symbolSize, weight: .semibold))
                     .foregroundStyle(container.statusColor)
                     .symbolEffect(.rotate, options: .repeating, isActive: isTransitioning && !reduceMotion)
-                    .shadow(color: container.state == .running && container.health != .unhealthy
-                            ? container.statusColor.opacity(0.5) : .clear, radius: 3)
             }
         }
         .frame(width: size + 4, height: size + 4)
@@ -35,9 +33,7 @@ struct StatusIndicator: View {
         container.state == .restarting || (container.state == .running && container.health == .starting)
     }
 
-    private var symbolSize: CGFloat {
-        container.statusSymbol == "circle.fill" ? size * 0.72 : size
-    }
+    private var symbolSize: CGFloat { size }
 }
 
 /// One small segment per container, worst first, so a group's health reads
@@ -387,7 +383,6 @@ struct WhaleEmptyState<Actions: View>: View {
                 WhaleShape()
                     .fill(Theme.brandGradient, style: FillStyle(eoFill: true))
                     .frame(width: 72, height: 56)
-                    .shadow(color: Theme.ocean.opacity(0.25), radius: 10, y: 4)
                 Text(title)
             }
         } description: {

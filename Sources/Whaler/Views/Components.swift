@@ -66,24 +66,6 @@ struct StatusStrip: View {
     }
 }
 
-/// Kept for places that want the state as a word.
-struct StatusCapsule: View {
-    let container: ContainerSummary
-    var pending: ContainerAction?
-
-    var body: some View {
-        Text(pending?.progressLabel ?? container.statusLabel)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Theme.track))
-            .contentTransition(.opacity)
-    }
-}
-
 // MARK: - Bars
 
 /// A thin capacity bar: neutral track, colored fill anchored at zero.
@@ -168,29 +150,34 @@ struct StackedBar: View {
 struct PortChip: View {
     let port: PortMapping
     @Environment(DockerStore.self) private var store
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
         let published = port.publicPort ?? port.privatePort
+        let address = "localhost:" + String(published)
+        let onSelection = prominence == .increased
         Button {
             store.open(port: published)
         } label: {
             HStack(spacing: 2) {
-                Text(verbatim: ":\(published)")
+                Text(verbatim: ":" + String(published))
                     .monospacedDigit()
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 7, weight: .heavy))
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(Theme.sky)
+            .foregroundStyle(onSelection ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.sky))
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
-            .background(Capsule().fill(Theme.sky.opacity(0.13)))
+            .background(Capsule().fill(onSelection ? Color.white.opacity(0.2) : Theme.sky.opacity(0.13)))
         }
         .buttonStyle(.plain)
-        .help("Open http://localhost:\(published) (container port \(port.privatePort)/\(port.type))")
+        .help(Text(verbatim: "Open http://\(address) (container port \(String(port.privatePort))/\(port.type))"))
         .contextMenu {
-            Button("Copy localhost:\(published)", systemImage: "doc.on.doc") {
-                store.copy("localhost:\(published)", label: "address")
+            Button {
+                store.copy(address, label: "address")
+            } label: {
+                Label { Text(verbatim: "Copy " + address) } icon: { Image(systemName: "doc.on.doc") }
             }
         }
     }

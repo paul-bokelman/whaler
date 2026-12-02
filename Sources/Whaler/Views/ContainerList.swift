@@ -15,18 +15,22 @@ struct ContainerListView: View {
                 if project != nil {
                     ForEach(group.containers) { ContainerRow(container: $0).tag($0.id).listRowSeparator(.hidden) }
                 } else {
-                    Section(isExpanded: expansion(for: group)) {
+                    // A plain row, not a Section header: inset lists pin
+                    // section headers and draw a divider under the pinned one.
+                    let expanded = expansion(for: group)
+                    GroupHeader(group: group, isExpanded: expanded)
+                        .padding(.top, group.id == groups.first?.id ? 0 : 10)
+                        .listRowSeparator(.hidden)
+                        .selectionDisabled()
+                    if expanded.wrappedValue {
                         ForEach(group.containers) { ContainerRow(container: $0).tag($0.id).listRowSeparator(.hidden) }
-                    } header: {
-                        GroupHeader(group: group)
                     }
-                    .listSectionSeparator(.hidden)
                 }
             }
         }
         .listStyle(.inset)
         .environment(\.defaultMinListRowHeight, 40)
-        .scrollEdgeEffectStyle(.hard, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .safeAreaBar(edge: .top) {
             FilterBar(filter: $model.filter)
         }
@@ -317,6 +321,7 @@ struct RowActions: View {
 struct GroupHeader: View {
     /// The members currently shown (may be filtered).
     let group: ContainerGroup
+    var isExpanded: Binding<Bool>?
     @Environment(DockerStore.self) private var store
     @State private var hovering = false
 
@@ -324,6 +329,14 @@ struct GroupHeader: View {
         // The strip and count describe the whole project, not the filtered view.
         let full = store.groups.first { $0.id == group.id } ?? group
         HStack(spacing: 8) {
+            if let isExpanded {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+            }
             Image(systemName: Self.symbol(for: full))
                 .foregroundStyle(Self.tint(for: full))
                 .frame(width: 16)
@@ -352,7 +365,13 @@ struct GroupHeader: View {
         }
         .frame(minHeight: 22)
         .contentShape(Rectangle())
+        .onTapGesture {
+            guard let isExpanded else { return }
+            withAnimation(.snappy(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+        }
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(isExpanded == nil ? [] : .isButton)
+        .accessibilityValue(isExpanded.map { $0.wrappedValue ? "expanded" : "collapsed" } ?? "")
         .contextMenu { GroupMenu(group: full) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(full.title), \(full.runningCount) of \(full.containers.count) running")
@@ -406,7 +425,7 @@ struct ContainerMenu: View {
                 Button("Show Stats", systemImage: "waveform.path.ecg") { model.show(container: container.id, tab: .stats) }
                 ForEach(container.publishedPorts.prefix(4), id: \.self) { port in
                     let published = port.publicPort ?? port.privatePort
-                    Button("Open localhost:\(published)", systemImage: "safari") { store.open(port: published) }
+                    Button { store.open(port: published) } label: { Label { Text(verbatim: "Open localhost:" + String(published)) } icon: { Image(systemName: "safari") } }
                 }
             }
             Section {

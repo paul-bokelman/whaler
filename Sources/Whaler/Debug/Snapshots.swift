@@ -41,6 +41,7 @@ enum Snapshots {
             Scene(name: "containers-stats", size: main, setUp: select("c03", .stats), view: window {}.view),
             Scene(name: "containers-inspect", size: main, setUp: select("c02", .inspect), view: window {}.view),
             Scene(name: "containers-narrow", size: CGSize(width: 940, height: 600), setUp: select("c03", .stats), view: window {}.view),
+            Scene(name: "containers-multi", size: main, setUp: { select("", .logs)(); model.containerSelection = ["c01", "c02", "c07", "c08", "c10", "c11"] }, view: window {}.view),
             Scene(name: "containers-empty", size: main, setUp: { select("", .logs)(); model.containerSelection = [] }, view: window {}.view),
             Scene(name: "project", size: main, setUp: { model.sidebar = .project("shop"); model.containerSelection = ["c04"]; model.detailTab = .stats }, view: window {}.view),
             Scene(name: "images", size: main, setUp: { model.sidebar = .images; model.imageSelection = [store.images[0].id] }, view: window {}.view),

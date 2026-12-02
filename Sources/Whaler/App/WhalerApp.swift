@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import WhalerCore
 
@@ -19,6 +20,23 @@ enum Main {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // First run of an installed copy: open at login by default (toggle in Settings).
+        if Bundle.main.bundlePath.hasPrefix("/Applications"), !UserDefaults.standard.bool(forKey: "didSetUpLoginItem") {
+            UserDefaults.standard.set(true, forKey: "didSetUpLoginItem")
+            try? SMAppService.mainApp.register()
+        }
+
+        // Opened at login: stay in the menu bar instead of opening the window.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        guard event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem else { return }
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.identifier?.rawValue.contains("main") == true {
+                window.close()
+            }
+        }
     }
 }
 

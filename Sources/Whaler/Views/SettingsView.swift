@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import WhalerCore
 
@@ -7,10 +8,24 @@ struct SettingsView: View {
     @AppStorage("socketPath") private var socketPath = ""
     @AppStorage("logs.fontSize") private var logFontSize = 11.5
     @AppStorage("logs.tail") private var logTail = 1000
+    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+
+    private func setOpenAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            store.show("Couldn't change the login item: \(error.localizedDescription)")
+        }
+        openAtLogin = SMAppService.mainApp.status == .enabled
+    }
 
     var body: some View {
         Form {
             Section("General") {
+                Toggle("Open at login", isOn: Binding(
+                    get: { openAtLogin },
+                    set: { setOpenAtLogin($0) }
+                ))
                 Toggle("Show Whaler in the menu bar", isOn: $showMenuBarExtra)
             }
 

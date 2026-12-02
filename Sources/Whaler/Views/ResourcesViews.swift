@@ -1,6 +1,11 @@
 import SwiftUI
 import WhalerCore
 
+// Images and volumes share one visual language: a glyph that is filled when
+// something uses the item and hollow when nothing does, a linear size bar
+// against the largest item, and an in-use dot. Images draw in `Theme.cpu` and
+// volumes in `Theme.netOut`, the same colours as their Clean Up segments.
+
 // MARK: - Images
 
 struct ImageRow: Identifiable, Hashable {
@@ -22,38 +27,40 @@ struct ImagesView: View {
 
     var body: some View {
         let rows = self.rows
+        let largest = store.images.map(\.size).max() ?? 0
         Table(rows, selection: $model.imageSelection, sortOrder: $sortOrder) {
-            TableColumn("Repository", value: \.repository) { row in
+            TableColumn("Image", value: \.repository) { row in
                 HStack(spacing: 7) {
-                    Image(systemName: row.inUse > 0 ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                        .foregroundStyle(row.inUse > 0 ? Theme.sky : .secondary)
+                    ResourceGlyph(symbol: "square.stack.3d.up", inUse: row.inUse > 0, dimmed: row.image.isDangling)
                     Text(row.repository)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(row.image.isDangling ? .secondary : .primary)
+                        .layoutPriority(1)
+                    if !row.image.isDangling {
+                        TagCapsule(text: row.tag)
+                    }
                 }
+                .help(row.image.repoTags.first ?? "Untagged image \(row.image.shortID)")
             }
-            .width(min: 160, ideal: 240)
-            TableColumn("Tag", value: \.tag) { row in
-                Text(row.tag).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .width(min: 50, ideal: 90)
+            .width(min: 150, ideal: 230)
             TableColumn("Size", value: \.size) { row in
-                Text(Format.bytes(row.size)).monospacedDigit()
+                SizeCell(size: row.size, largest: largest, tint: Theme.cpu, dimmed: row.image.isDangling)
             }
-            .width(min: 60, ideal: 80)
-            TableColumn("Created", value: \.created) { row in
-                Text(row.created, format: .relative(presentation: .named))
-                    .foregroundStyle(.secondary)
-            }
-            .width(min: 80, ideal: 110)
-            TableColumn("Used", value: \.inUse) { row in
-                Text(row.inUse > 0 ? "\(row.inUse)" : "—")
+            .width(SizeCell.width)
+            TableColumn("Age", value: \.created) { row in
+                Text(RelativeAge.text(row.created, suffix: false))
                     .monospacedDigit()
-                    .foregroundStyle(row.inUse > 0 ? .primary : .tertiary)
+                    .foregroundStyle(row.image.isDangling ? .tertiary : .secondary)
+                    .help(row.created.formatted(date: .abbreviated, time: .shortened))
             }
-            .width(40)
+            .width(34)
+            TableColumn("In use", value: \.inUse) { row in
+                UsageDot(count: row.inUse)
+            }
+            .width(46)
         }
+        .alternatingRowBackgrounds(.disabled)
         .contextMenu(forSelectionType: String.self) { ids in
             if ids.count == 1, let row = rows.first(where: { $0.id == ids.first }) {
                 Button("Copy Reference", systemImage: "doc.on.doc") {
@@ -94,52 +101,33 @@ struct ImageDetailView: View {
             let usedBy = store.containers.filter { $0.imageID == image.id }
             Form {
                 Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.title)
-                            .foregroundStyle(Theme.brandGradient)
-                        VStack(alignment: .leading) {
-                            Text(image.repository).font(.title3.weight(.semibold)).textSelection(.enabled)
-                            Text(image.tag).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    DetailHeader(symbol: "square.stack.3d.up.fill",
+                                 title: image.isDangling ? "Untagged image" : image.repository,
+                                 tag: image.isDangling ? nil : image.tag,
+                                 subtitle: nil)
+                    ShareOfTotal(size: image.size,
+                                 total: store.images.reduce(0) { $0 + $1.size },
+                                 count: store.images.count,
+                                 noun: "images",
+                                 tint: Theme.cpu)
                 }
                 Section("Details") {
                     LabeledContent("ID") { Text(image.shortID).font(.callout.monospaced()).textSelection(.enabled) }
-                    LabeledContent("Size") { Text(Format.bytes(image.size)).monospacedDigit() }
-                    LabeledContent("Created") { Text(image.created, format: .dateTime.year().month().day().hour().minute()) }
+                    LabeledContent("Created") {
+                        Text("\(image.created.formatted(date: .abbreviated, time: .shortened)) · \(RelativeAge.text(image.created))")
+                    }
                     if image.repoTags.count > 1 {
                         LabeledContent("Tags") {
                             Text(image.repoTags.joined(separator: "\n")).multilineTextAlignment(.trailing).textSelection(.enabled)
                         }
                     }
                 }
-                Section("Used by") {
-                    if usedBy.isEmpty {
-                        Text("No containers").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(usedBy) { container in
-                            Button {
-                                model.sidebar = .containers
-                                model.show(container: container.id)
-                            } label: {
-                                HStack {
-                                    StatusIndicator(container: container)
-                                    Text(container.name)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                UsedBySection(containers: usedBy, model: model)
                 Section {
-                    Button("Delete Image…", role: .destructive) { confirmDelete = true }
-                        .disabled(!usedBy.isEmpty || deleting)
-                        .help(usedBy.isEmpty ? "" : "Remove the containers using this image first")
+                    DeleteRow(title: "Delete Image…",
+                              blockers: usedBy.count,
+                              freeNote: "You can pull or build it again later.",
+                              busy: deleting) { confirmDelete = true }
                 }
             }
             .formStyle(.grouped)
@@ -182,35 +170,37 @@ struct VolumesView: View {
 
     var body: some View {
         let rows = self.rows
+        let largest = rows.map(\.size).max() ?? 0
         Table(rows, selection: $model.volumeSelection, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.name) { row in
+                let dimmed = row.volume.isAnonymous || row.inUse == 0
                 HStack(spacing: 7) {
-                    Image(systemName: row.inUse > 0 ? "externaldrive.fill" : "externaldrive")
-                        .foregroundStyle(row.inUse > 0 ? Theme.sky : .secondary)
+                    ResourceGlyph(symbol: "externaldrive", inUse: row.inUse > 0, dimmed: row.volume.isAnonymous)
                     Text(row.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .foregroundStyle(row.volume.isAnonymous ? .secondary : .primary)
+                        .foregroundStyle(dimmed ? .secondary : .primary)
+                        .layoutPriority(1)
+                    if !row.project.isEmpty {
+                        Text(row.project)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
                 }
+                .help(row.project.isEmpty ? row.volume.name : "\(row.volume.name) · compose project \(row.project)")
             }
-            .width(min: 160, ideal: 260)
-            TableColumn("Project", value: \.project) { row in
-                Text(row.project).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .width(min: 60, ideal: 130)
+            .width(min: 150, ideal: 230)
             TableColumn("Size", value: \.size) { row in
-                Text(row.size >= 0 ? Format.bytes(row.size) : "…")
-                    .monospacedDigit()
-                    .foregroundStyle(row.size >= 0 ? .primary : .tertiary)
+                SizeCell(size: row.size, largest: largest, tint: Theme.netOut, dimmed: row.inUse == 0)
             }
-            .width(min: 60, ideal: 80)
-            TableColumn("Used", value: \.inUse) { row in
-                Text(row.inUse > 0 ? "\(row.inUse)" : "—")
-                    .monospacedDigit()
-                    .foregroundStyle(row.inUse > 0 ? .primary : .tertiary)
+            .width(SizeCell.width)
+            TableColumn("In use", value: \.inUse) { row in
+                UsageDot(count: row.inUse)
             }
-            .width(40)
+            .width(46)
         }
+        .alternatingRowBackgrounds(.disabled)
         .contextMenu(forSelectionType: String.self) { ids in
             if ids.count == 1, let name = ids.first {
                 Button("Copy Name", systemImage: "doc.on.doc") { store.copy(name, label: "volume name") }
@@ -254,59 +244,38 @@ struct VolumeDetailView: View {
             let usedBy = store.containers.filter { $0.mounts.contains { $0.name == volume.name } }
             Form {
                 Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "externaldrive.fill")
-                            .font(.title)
-                            .foregroundStyle(Theme.brandGradient)
-                        VStack(alignment: .leading) {
-                            Text(volume.isAnonymous ? "Anonymous volume" : volume.name)
-                                .font(.title3.weight(.semibold))
-                                .textSelection(.enabled)
-                            if let project = volume.project { Text(project).foregroundStyle(.secondary) }
-                        }
+                    DetailHeader(symbol: "externaldrive.fill",
+                                 title: volume.isAnonymous ? "Anonymous volume" : volume.name,
+                                 tag: nil,
+                                 subtitle: volume.project.map { "Compose project \($0)" })
+                    if let size = store.volumeUsage[volume.name]?.Size, size >= 0 {
+                        ShareOfTotal(size: size,
+                                     total: store.volumeUsage.values.reduce(0) { $0 + max(0, $1.Size) },
+                                     count: store.volumes.count,
+                                     noun: "volumes",
+                                     tint: Theme.netOut)
                     }
-                    .padding(.vertical, 4)
                 }
                 Section("Details") {
                     if volume.isAnonymous {
                         LabeledContent("Name") { Text(volume.name).font(.caption.monospaced()).textSelection(.enabled) }
                     }
                     LabeledContent("Driver", value: volume.driver)
-                    if let size = store.volumeUsage[volume.name]?.Size, size >= 0 {
-                        LabeledContent("Size") { Text(Format.bytes(size)).monospacedDigit() }
-                    }
                     if let created = volume.createdAt {
-                        LabeledContent("Created") { Text(created, format: .dateTime.year().month().day().hour().minute()) }
+                        LabeledContent("Created") {
+                            Text("\(created.formatted(date: .abbreviated, time: .shortened)) · \(RelativeAge.text(created))")
+                        }
                     }
                     LabeledContent("Mountpoint (in VM)") {
                         Text(volume.mountpoint).font(.caption.monospaced()).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
                     }
                 }
-                Section("Used by") {
-                    if usedBy.isEmpty {
-                        Text("No containers").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(usedBy) { container in
-                            Button {
-                                model.sidebar = .containers
-                                model.show(container: container.id)
-                            } label: {
-                                HStack {
-                                    StatusIndicator(container: container)
-                                    Text(container.name)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                UsedBySection(containers: usedBy, model: model)
                 Section {
-                    Button("Delete Volume…", role: .destructive) { confirmDelete = true }
-                        .disabled(!usedBy.isEmpty || deleting)
-                        .help(usedBy.isEmpty ? "" : "Remove the containers using this volume first")
+                    DeleteRow(title: "Delete Volume…",
+                              blockers: usedBy.count,
+                              freeNote: "Erases everything stored in it.",
+                              busy: deleting) { confirmDelete = true }
                 }
             }
             .formStyle(.grouped)
@@ -328,6 +297,243 @@ struct VolumeDetailView: View {
     }
 }
 
+// MARK: - Shared pieces (private to images and volumes)
+
+/// Filled glyph when a container uses the item, hollow when nothing does,
+/// faint when it's dangling or anonymous.
+private struct ResourceGlyph: View {
+    let symbol: String
+    let inUse: Bool
+    var dimmed = false
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: inUse ? "\(symbol).fill" : symbol)
+            .foregroundStyle(inUse && prominence != .increased ? AnyShapeStyle(Theme.sky)
+                             : dimmed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+            .frame(width: 18)
+            .accessibilityLabel(inUse ? "In use" : "Unused")
+    }
+}
+
+/// A tag that never truncates: the repository gives way first.
+private struct TagCapsule: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.quaternary.opacity(0.7)))
+            .fixedSize()
+    }
+}
+
+/// Linear bar against the largest item, then the number in a fixed slot.
+private struct SizeCell: View {
+    static let barWidth: CGFloat = 36
+    static let numberWidth: CGFloat = 60
+    static let width: CGFloat = barWidth + 8 + numberWidth
+
+    let size: Int64
+    let largest: Int64
+    let tint: Color
+    var dimmed = false
+    /// Selected rows sit on the accent colour, so the bar turns white there.
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let known = size >= 0
+        let selected = prominence == .increased
+        HStack(spacing: 8) {
+            MicroBar(fraction: known && largest > 0 ? Double(size) / Double(largest) : nil,
+                     tint: (selected ? Color.white : tint).opacity(dimmed ? 0.5 : 1))
+                .frame(width: Self.barWidth)
+            LiveValue(text: known ? Format.bytes(size) : "…", width: Self.numberWidth,
+                      style: known && !dimmed ? .primary : .secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Size")
+        .accessibilityValue(known ? Format.bytes(size) : "Measuring")
+    }
+}
+
+/// Filled dot and count when containers use the item, hollow when none do.
+private struct UsageDot: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: count > 0 ? "circle.fill" : "circle")
+                .font(.system(size: 7, weight: .semibold))
+                .foregroundStyle(count > 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+            if count > 0 {
+                Text("\(count)").monospacedDigit()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("In use")
+        .accessibilityValue(count > 0 ? "\(count) container\(count == 1 ? "" : "s")" : "Not in use")
+        .help(count > 0 ? "Used by \(count) container\(count == 1 ? "" : "s")" : "No container uses this")
+    }
+}
+
+/// Compact relative age, matching container ages ("5d ago", "3mo ago");
+/// without the suffix under an "Age" header.
+private enum RelativeAge {
+    static func text(_ date: Date, now: Date = .now, suffix: Bool = true) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        let day = 86_400.0
+        let span: String
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3_600: span = "\(Int(seconds / 60))m"
+        case ..<day: span = "\(Int(seconds / 3_600))h"
+        case ..<(day * 14): span = "\(Int(seconds / day))d"
+        case ..<(day * 60): span = "\(Int(seconds / (day * 7)))w"
+        case ..<(day * 365): span = "\(Int(seconds / (day * 30)))mo"
+        default: span = "\(Int(seconds / (day * 365)))y"
+        }
+        return suffix ? "\(span) ago" : span
+    }
+}
+
+private struct DetailHeader: View {
+    let symbol: String
+    let title: String
+    let tag: String?
+    let subtitle: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title)
+                .foregroundStyle(Theme.brandGradient)
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    if let tag { TagCapsule(text: tag) }
+                }
+                if let subtitle {
+                    Text(subtitle).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// This item's size as a share of all items of its kind.
+private struct ShareOfTotal: View {
+    let size: Int64
+    let total: Int64
+    let count: Int
+    let noun: String
+    let tint: Color
+
+    var body: some View {
+        let fraction = total > 0 ? min(1, Double(size) / Double(total)) : 0
+        let share = "\(Format.percent(fraction * 100)) of all \(noun)"
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Format.bytes(size))
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                Text(share)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer(minLength: 8)
+                Text("\(Format.bytes(total)) in \(count) \(noun)")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            MicroBar(fraction: fraction, tint: tint, height: 6)
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Size")
+        .accessibilityValue("\(Format.bytes(size)), \(share)")
+    }
+}
+
+private struct UsedBySection: View {
+    let containers: [ContainerSummary]
+    let model: WindowModel
+
+    var body: some View {
+        Section("Used by") {
+            if containers.isEmpty {
+                Label("No containers", systemImage: "circle")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(containers) { container in
+                    Button {
+                        model.sidebar = .containers
+                        model.show(container: container.id)
+                    } label: {
+                        HStack {
+                            StatusIndicator(container: container)
+                            Text(container.name)
+                            Text(container.stateSentence)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+/// A destructive action that says why it's unavailable instead of just
+/// greying out.
+private struct DeleteRow: View {
+    let title: String
+    let blockers: Int
+    let freeNote: String
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: blockers > 0 ? "lock.fill" : "trash")
+                .foregroundStyle(blockers > 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Theme.failure))
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(blockers > 0 ? "In use by \(blockers) container\(blockers == 1 ? "" : "s")" : "Not used by any container")
+                Text(blockers > 0 ? "Remove \(blockers == 1 ? "it" : "them") first to delete." : freeNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(role: .destructive, action: action) {
+                    Text(title).foregroundStyle(blockers > 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Theme.failure))
+                }
+                .disabled(blockers > 0)
+                .help(blockers > 0 ? "Remove the containers using it first" : "")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 // MARK: - Clean up
 
 struct CleanupView: View {
@@ -337,6 +543,33 @@ struct CleanupView: View {
     @State private var running: DockerClient.PruneTarget?
     @State private var confirm: DockerClient.PruneTarget?
     @State private var reclaimedTotal: Int64 = 0
+
+    /// One kind of disk use. Order and colours follow the validated
+    /// adjacent order: memory, cpu, netIn, netOut.
+    private struct Kind: Identifiable {
+        let target: DockerClient.PruneTarget
+        let title: String
+        let symbol: String
+        let color: Color
+        let category: DiskUsage.Category
+        let help: String
+
+        var id: String { title }
+        var share: Double { category.total > 0 ? min(1, Double(category.reclaimable) / Double(category.total)) : 0 }
+    }
+
+    private func kinds(_ usage: DiskUsage) -> [Kind] {
+        [
+            Kind(target: .buildCache, title: "Build cache", symbol: "hammer.fill", color: Theme.memory,
+                 category: usage.buildCache, help: "Layers cached by docker build. Rebuilt on demand."),
+            Kind(target: .unusedImages, title: "Unused images", symbol: "square.stack.3d.up.fill", color: Theme.cpu,
+                 category: usage.images, help: "Images no container uses. Pull or build again when needed."),
+            Kind(target: .stoppedContainers, title: "Stopped containers", symbol: "shippingbox.fill", color: Theme.netIn,
+                 category: usage.containers, help: "Their writable layers. Named volumes are kept."),
+            Kind(target: .anonymousVolumes, title: "Anonymous volumes", symbol: "externaldrive.fill", color: Theme.netOut,
+                 category: usage.volumes, help: "Unnamed volumes no container uses. Named volumes (databases) are never touched."),
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -353,11 +586,10 @@ struct CleanupView: View {
             }
 
             if let usage {
-                VStack(spacing: 10) {
-                    row(.buildCache, "Build cache", "hammer", usage.buildCache, "Layers cached by docker build. Rebuilt on demand.")
-                    row(.unusedImages, "Unused images", "square.stack.3d.up", usage.images, "Images no container uses. Pull or build again when needed.")
-                    row(.stoppedContainers, "Stopped containers", "shippingbox", usage.containers, "Their writable layers. Named volumes are kept.")
-                    row(.anonymousVolumes, "Anonymous volumes", "externaldrive", usage.volumes, "Unnamed volumes no container uses. Named volumes (databases) are never touched.")
+                let kinds = kinds(usage)
+                overview(kinds)
+                VStack(spacing: 8) {
+                    ForEach(kinds) { row($0) }
                 }
             } else {
                 HStack {
@@ -397,41 +629,83 @@ struct CleanupView: View {
         }
     }
 
-    private func row(_ target: DockerClient.PruneTarget, _ title: String, _ symbol: String, _ category: DiskUsage.Category, _ help: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(Theme.sky)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(title).font(.headline)
-                    Text("\(Format.bytes(category.total)) total").foregroundStyle(.secondary).monospacedDigit()
-                }
-                Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if category.total > 0 {
-                    ProgressView(value: Double(category.reclaimable), total: Double(max(category.total, category.reclaimable)))
-                        .tint(Theme.sky)
-                        .controlSize(.small)
-                }
-            }
-            Spacer(minLength: 12)
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(Format.bytes(category.reclaimable))
-                    .font(.headline)
+    /// Headline plus one bar for all of Docker's disk use. Each segment is a
+    /// category's total; its solid part is what Clean Up can give back.
+    private func overview(_ kinds: [Kind]) -> some View {
+        let total = kinds.reduce(Int64(0)) { $0 + $1.category.total }
+        let reclaimable = kinds.reduce(Int64(0)) { $0 + $1.category.reclaimable }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Format.bytes(reclaimable))
+                    .font(.title.weight(.semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                if running == target {
+                Text("reclaimable of \(Format.bytes(total)) used")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+            }
+            StackedBar(segments: kinds.map {
+                StackedBar.Segment(id: $0.id, value: Double($0.category.total), color: $0.color, emphasis: $0.share)
+            }, height: 14)
+            HStack(spacing: 14) {
+                ShadeKey(solid: true, text: "Reclaimable")
+                ShadeKey(solid: false, text: "In use or kept")
+                Spacer()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Disk use")
+        .accessibilityValue("\(Format.bytes(reclaimable)) reclaimable of \(Format.bytes(total)). "
+            + kinds.map { "\($0.title) \(Format.bytes($0.category.reclaimable)) of \(Format.bytes($0.category.total))" }.joined(separator: ", "))
+    }
+
+    private func row(_ kind: Kind) -> some View {
+        let category = kind.category
+        return HStack(alignment: .center, spacing: 12) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(kind.color)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(kind.color.opacity(0.16)))
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(kind.title).font(.headline)
+                    Spacer(minLength: 8)
+                    Text(Format.bytes(category.reclaimable))
+                        .font(.headline)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("of \(Format.bytes(category.total))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                StackedBar(segments: [
+                    StackedBar.Segment(id: kind.id, value: Double(max(category.total, 1)), color: kind.color, emphasis: kind.share),
+                ], height: 5)
+                Text(kind.help)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Group {
+                if running == kind.target {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Reclaim") { confirm = target }
+                    Button("Reclaim") { confirm = kind.target }
                         .controlSize(.small)
                         .disabled(category.reclaimable == 0 || running != nil)
                 }
             }
+            .frame(width: 64)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.background.secondary))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(kind.title)
+        .accessibilityValue("\(Format.bytes(category.reclaimable)) reclaimable of \(Format.bytes(category.total))")
     }
 
     private func load() async {
@@ -448,5 +722,21 @@ struct CleanupView: View {
             await load()
             running = nil
         }
+    }
+}
+
+/// Legend for the solid and light halves of the Clean Up bars.
+private struct ShadeKey: View {
+    let solid: Bool
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(solid ? AnyShapeStyle(.secondary) : AnyShapeStyle(.secondary.opacity(0.32)))
+                .frame(width: 12, height: 8)
+            Text(text).foregroundStyle(.secondary)
+        }
+        .font(.caption)
     }
 }

@@ -32,19 +32,29 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Connected to") {
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(store.isConnected ? (store.endpoint?.name ?? "Docker") : "Nothing")
+                        HStack(spacing: 6) {
+                            Image(systemName: store.isConnected ? "circle.fill" : "circle")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(store.isConnected ? Theme.running : Theme.idle)
+                            Text(store.isConnected ? (store.endpoint?.name ?? "Docker") : "Nothing")
+                        }
                         if let path = store.endpoint?.path, store.isConnected {
                             Text(path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                     }
+                    .accessibilityElement(children: .combine)
                 }
-                TextField("Socket", text: $socketPath, prompt: Text("Automatic"))
-                    .font(.body.monospaced())
-                    .onSubmit { store.reconnect() }
+                LabeledContent("Socket") {
+                    TextField("Socket", text: $socketPath, prompt: Text("Automatic"))
+                        .labelsHidden()
+                        .font(.callout.monospaced())
+                        .multilineTextAlignment(.trailing)
+                        .onSubmit { store.reconnect() }
+                }
                 let found = SocketLocator.endpoints()
                 if !found.isEmpty {
                     LabeledContent("Found") {
-                        VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 12) {
                             ForEach(found, id: \.path) { endpoint in
                                 Button(endpoint.name) {
                                     socketPath = endpoint.path

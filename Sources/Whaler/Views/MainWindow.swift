@@ -110,12 +110,24 @@ struct SidebarView: View {
                 Section("Compose Projects") {
                     ForEach(projects) { group in
                         Label {
-                            Text(group.title)
+                            HStack(spacing: 6) {
+                                Text(group.title)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if group.containers.count <= 8 {
+                                    StatusStrip(containers: group.containers, segmentWidth: 4, height: 9)
+                                } else {
+                                    Text("\(group.runningCount)/\(group.containers.count)")
+                                        .font(.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         } icon: {
-                            Image(systemName: group.runningCount > 0 ? "square.stack.3d.down.right.fill" : "square.stack.3d.down.right")
-                                .foregroundStyle(group.runningCount > 0 ? Theme.running : .secondary)
+                            Image(systemName: GroupHeader.symbol(for: group))
+                                .foregroundStyle(GroupHeader.tint(for: group))
                         }
-                        .badge(group.runningCount > 0 ? "\(group.runningCount)/\(group.containers.count)" : nil)
+                        .accessibilityValue("\(group.runningCount) of \(group.containers.count) running")
                         .tag(SidebarItem.project(group.project ?? ""))
                         .contextMenu { GroupMenu(group: group) }
                     }
@@ -145,29 +157,68 @@ struct EngineCard: View {
     @Environment(DockerStore.self) private var store
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 8))
-                .foregroundStyle(dotColor)
-                .shadow(color: dotColor.opacity(0.6), radius: 3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name)
-                    .font(.callout.weight(.medium))
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: dotColor.opacity(0.6), radius: 3)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if store.endpoint?.name == "Colima" || (!store.isConnected && EngineControl.hasColima) {
+                    engineButton
+                }
             }
-            Spacer(minLength: 0)
-            if store.endpoint?.name == "Colima" || (!store.isConnected && EngineControl.hasColima) {
-                engineButton
+            if store.isConnected, let engine = store.engine {
+                VStack(spacing: 5) {
+                    if let cores = engine.NCPU, cores > 0 {
+                        EngineMeter(
+                            label: "CPU",
+                            fraction: store.totalCPU / Double(cores * 100),
+                            value: Format.percent(store.totalCPU),
+                            tint: Theme.cpu,
+                            help: "Containers use \(Format.percent(store.totalCPU)) of \(cores * 100)% (\(cores) cores)"
+                        )
+                    }
+                    if let total = engine.MemTotal, total > 0 {
+                        EngineMeter(
+                            label: "Mem",
+                            fraction: Double(store.totalMemory) / Double(total),
+                            value: Format.bytes(store.totalMemory),
+                            tint: Theme.memory,
+                            help: "Containers use \(Format.bytes(store.totalMemory)) of \(Format.bytes(total)) VM memory"
+                        )
+                    }
+                }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary.opacity(0.5)))
-        .help(store.endpoint?.path ?? "")
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            shape.fill(.background.secondary)
+                .overlay(shape.strokeBorder(.separator, lineWidth: 0.5))
+        }
+        .help(cardHelp)
+    }
+
+    private var cardHelp: String {
+        var lines = [store.endpoint?.path].compactMap { $0 }
+        if let engine = store.engine, store.isConnected {
+            let capacity = [engine.NCPU.map { "\($0) cores" }, engine.MemTotal.map { "\(Format.bytes($0)) memory" }].compactMap { $0 }
+            if !capacity.isEmpty { lines.append(capacity.joined(separator: ", ")) }
+        }
+        return lines.joined(separator: "\n")
     }
 
     @ViewBuilder private var engineButton: some View {
@@ -213,9 +264,32 @@ struct EngineCard: View {
         guard store.isConnected, let engine = store.engine else { return "No Docker socket answering" }
         var parts: [String] = []
         if let version = engine.ServerVersion { parts.append("v\(version)") }
-        if let cpus = engine.NCPU { parts.append("\(cpus) CPU") }
-        if let memory = engine.MemTotal { parts.append(Format.bytes(memory)) }
+        if let cpus = engine.NCPU { parts.append("\(cpus) cores") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A labelled thin capacity bar for the engine card.
+private struct EngineMeter: View {
+    let label: String
+    let fraction: Double
+    let value: String
+    let tint: Color
+    let help: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .leading)
+            MicroBar(fraction: fraction, tint: tint, height: 4)
+            LiveValue(text: value, width: 50)
+        }
+        .font(.caption2)
+        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label == "Mem" ? "Memory" : label)
+        .accessibilityValue(help)
     }
 }
 

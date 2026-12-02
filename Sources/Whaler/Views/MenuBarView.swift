@@ -57,16 +57,27 @@ struct MenuBarView: View {
                 .foregroundStyle(.secondary)
             }
             Spacer()
-            if store.isConnected, store.runningCount > 0 {
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(Format.percent(store.totalCPU))
-                        .font(.callout.weight(.semibold))
-                    Text(Format.bytes(store.totalMemory))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            if store.isConnected, let engine = store.engine {
+                VStack(alignment: .trailing, spacing: 5) {
+                    if let cores = engine.NCPU, cores > 0 {
+                        HeaderMeter(
+                            label: "CPU",
+                            fraction: store.totalCPU / Double(cores * 100),
+                            value: Format.percent(store.totalCPU),
+                            tint: Theme.cpu,
+                            help: "Containers use \(Format.percent(store.totalCPU)) of \(cores * 100)% (\(cores) cores)"
+                        )
+                    }
+                    if let total = engine.MemTotal, total > 0 {
+                        HeaderMeter(
+                            label: "Mem",
+                            fraction: Double(store.totalMemory) / Double(total),
+                            value: Format.bytes(store.totalMemory),
+                            tint: Theme.memory,
+                            help: "Containers use \(Format.bytes(store.totalMemory)) of \(Format.bytes(total)) VM memory"
+                        )
+                    }
                 }
-                .monospacedDigit()
-                .help("Total CPU and memory of running containers")
             }
         }
         .padding(.horizontal, 14)
@@ -99,7 +110,14 @@ struct MenuBarView: View {
             let running = group.containers.filter { $0.state.isActive }
             return running.isEmpty ? nil : ContainerGroup(id: group.id, project: group.project, containers: running)
         }
-        let idle = store.groups.filter { group in !group.containers.contains { $0.state.isActive } }
+        // Whole projects that are down, plus each stopped standalone container.
+        let idle = store.groups.flatMap { group -> [ContainerGroup] in
+            if group.project != nil {
+                return group.containers.contains { $0.state.isActive } ? [] : [group]
+            }
+            return group.containers.filter { !$0.state.isActive }
+                .map { ContainerGroup(id: $0.id, project: nil, containers: [$0]) }
+        }
 
         return VStack(alignment: .leading, spacing: 12) {
             if active.isEmpty {
@@ -112,7 +130,8 @@ struct MenuBarView: View {
                 .padding(.vertical, 6)
             }
             ForEach(active) { group in
-                MenuGroupSection(group: group, full: store.groups.first { $0.id == group.id } ?? group)
+                MenuGroupSection(group: group, full: store.groups.first { $0.id == group.id } ?? group,
+                                 memoryScale: memoryScale)
             }
             if !idle.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -136,12 +155,25 @@ struct MenuBarView: View {
                     if showStopped {
                         ForEach(idle) { group in
                             if group.project != nil {
-                                MenuStoppedRow(title: group.title, symbol: "square.stack.3d.down.right", subtitle: "\(group.containers.count) containers") {
+                                MenuStoppedRow(title: group.title, help: "Start all of \(group.title)") {
+                                    Image(systemName: "square.stack.3d.down.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(GroupHeader.tint(for: group))
+                                } detail: {
+                                    StatusStrip(containers: group.containers, segmentWidth: 5, height: 4)
+                                } start: {
                                     store.perform(.start, onGroup: group)
                                 }
                             } else {
                                 ForEach(group.containers) { container in
-                                    MenuStoppedRow(title: container.name, symbol: "shippingbox", subtitle: container.status) {
+                                    MenuStoppedRow(title: container.name, help: container.status) {
+                                        StatusIndicator(container: container, pending: store.pending[container.id], size: 10)
+                                    } detail: {
+                                        Text(container.age ?? "")
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                            .monospacedDigit()
+                                    } start: {
                                         store.perform(.start, on: [container.id])
                                     }
                                 }
@@ -152,6 +184,16 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
+    }
+
+    /// One memory scale for every row, so bars compare at a glance: the
+    /// biggest container rounded up to a nice number, never below 512 MB.
+    private var memoryScale: Double {
+        let largest = store.containers
+            .filter { $0.state == .running }
+            .map { Double(store.metrics(for: $0.id).memory) }
+            .max() ?? 0
+        return max(512 * 1024 * 1024, Sparkline.niceCeiling(largest))
     }
 
     private var offline: some View {
@@ -215,24 +257,52 @@ struct MenuBarView: View {
     }
 }
 
+/// A labelled thin capacity bar for the header.
+private struct HeaderMeter: View {
+    let label: String
+    let fraction: Double
+    let value: String
+    let tint: Color
+    let help: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .leading)
+            MicroBar(fraction: fraction, tint: tint, height: 4)
+                .frame(width: 52)
+            LiveValue(text: value, width: 50, style: .primary)
+        }
+        .font(.caption2)
+        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label == "Mem" ? "Memory" : label)
+        .accessibilityValue(help)
+    }
+}
+
 private struct MenuGroupSection: View {
     let group: ContainerGroup
     let full: ContainerGroup
+    let memoryScale: Double
     @Environment(DockerStore.self) private var store
     @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 7) {
                 Text(group.title.uppercased())
                     .font(.caption2.weight(.semibold))
                     .tracking(0.5)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                StatusStrip(containers: full.containers, segmentWidth: 5, height: 4)
                 Text("\(full.runningCount)/\(full.containers.count)")
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
-                Spacer()
+                Spacer(minLength: 4)
                 if group.project != nil {
                     HStack(spacing: 0) {
                         Button("Restart All", systemImage: "arrow.clockwise") { store.perform(.restart, onGroup: full) }
@@ -246,9 +316,11 @@ private struct MenuGroupSection: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(group.title), \(full.runningCount) of \(full.containers.count) running")
 
             ForEach(group.containers) { container in
-                MenuContainerRow(container: container)
+                MenuContainerRow(container: container, memoryScale: memoryScale)
             }
         }
         .onHover { hovering = $0 }
@@ -257,6 +329,7 @@ private struct MenuGroupSection: View {
 
 private struct MenuContainerRow: View {
     let container: ContainerSummary
+    let memoryScale: Double
     @Environment(DockerStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var hovering = false
@@ -265,16 +338,15 @@ private struct MenuContainerRow: View {
         let pending = store.pending[container.id]
         HStack(spacing: 8) {
             StatusIndicator(container: container, pending: pending, size: 10)
-            Text(container.displayName)
-                .lineLimit(1)
-                .help(container.name)
-            if let port = container.publishedPorts.first {
-                PortChip(port: port)
-            }
+                .help(container.status)
+            ContainerTitleLine(container: container, maxPorts: 1, font: .callout)
             Spacer(minLength: 6)
             ZStack(alignment: .trailing) {
-                MenuRowMetrics(metrics: store.metrics(for: container.id))
-                    .opacity(hovering ? 0 : 1)
+                if container.state == .running {
+                    MenuRowMetrics(metrics: store.metrics(for: container.id), memoryScale: memoryScale,
+                                   hostMemory: store.engine?.MemTotal)
+                        .opacity(hovering ? 0 : 1)
+                }
                 HStack(spacing: 0) {
                     Button("Logs", systemImage: "text.alignleft") {
                         WindowModel.shared.show(container: container.id, tab: .logs)
@@ -289,49 +361,74 @@ private struct MenuContainerRow: View {
                 .opacity(hovering ? 1 : 0)
                 .disabled(pending != nil)
             }
+            .fixedSize()
         }
-        .font(.callout)
         .padding(.horizontal, 6)
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Color.primary.opacity(0.06) : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(container.displayName), \(pending?.progressLabel ?? container.statusLabel)")
     }
 }
 
+/// CPU sparkline + %, then a memory bar; every row shares both scales.
 private struct MenuRowMetrics: View {
     let metrics: ContainerMetrics
+    let memoryScale: Double
+    let hostMemory: Int64?
 
     var body: some View {
+        let limit = metrics.memoryFraction(hostMemory: hostMemory)
         HStack(spacing: 6) {
             Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, minimumTop: 100, lineWidth: 1)
-                .frame(width: 34, height: 14)
+                .frame(width: 40, height: 14)
                 .opacity(metrics.points.count > 1 ? 1 : 0)
-            LiveValue(text: metrics.isLive ? Format.percent(metrics.cpu) : "", width: 40, style: .primary)
-            LiveValue(text: metrics.isLive ? Format.bytes(metrics.memory) : "", width: 58)
+            LiveValue(text: metrics.isLive ? Format.percent(metrics.cpu) : "", width: 38, style: .primary)
+            // Same scale for all rows; turns orange/red only near a real limit.
+            MicroBar(
+                fraction: metrics.isLive ? Double(metrics.memory) / memoryScale : nil,
+                tint: limit.map(Theme.memoryTint) ?? Theme.memory,
+                height: 4
+            )
+            .frame(width: 28)
+            .padding(.leading, 2)
         }
         .font(.caption)
+        .help(help(limit: limit))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Usage")
+        .accessibilityValue(metrics.isLive ? "CPU \(Format.percent(metrics.cpu)), memory \(Format.bytes(metrics.memory))" : "No stats yet")
+    }
+
+    private func help(limit: Double?) -> String {
+        guard metrics.isLive else { return "Waiting for stats" }
+        var memory = "Memory \(Format.bytes(metrics.memory))"
+        if let limit { memory += " of \(Format.bytes(metrics.memoryLimit)) limit (\(Int((limit * 100).rounded()))%)" }
+        return "CPU \(Format.percent(metrics.cpu))\n\(memory)\nBar scale: \(Format.bytes(Int64(memoryScale)))"
     }
 }
 
-private struct MenuStoppedRow: View {
+private struct MenuStoppedRow<Leading: View, Detail: View>: View {
     let title: String
-    let symbol: String
-    let subtitle: String
+    let help: String
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var detail: Detail
     let start: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
+            leading
                 .frame(width: 14)
-            Text(title).lineLimit(1)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            Text(title)
                 .lineLimit(1)
-            Spacer()
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            detail
+                .fixedSize()
+            Spacer(minLength: 4)
             Button("Start", systemImage: "play.fill", action: start)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -341,6 +438,8 @@ private struct MenuStoppedRow: View {
         .padding(.horizontal, 6)
         .frame(height: 24)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Color.primary.opacity(0.06) : .clear))
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .help(help)
     }
 }

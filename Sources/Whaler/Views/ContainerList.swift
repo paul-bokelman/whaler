@@ -25,17 +25,10 @@ struct ContainerListView: View {
             }
         }
         .listStyle(.inset)
-        .environment(\.defaultMinListRowHeight, 34)
+        .environment(\.defaultMinListRowHeight, 40)
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .top) {
-            Picker("Show", selection: $model.filter) {
-                ForEach(ContainerFilter.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(maxWidth: 260)
-            .padding(.vertical, 6)
+            FilterBar(filter: $model.filter)
         }
         .contextMenu(forSelectionType: String.self) { ids in
             ContainerMenu(ids: Array(ids))
@@ -96,6 +89,33 @@ struct ContainerListView: View {
     }
 }
 
+// MARK: - Filter
+
+/// A light scope bar (like Finder's search scopes), aligned with the rows'
+/// leading edge rather than a centered slab.
+private struct FilterBar: View {
+    @Binding var filter: ContainerFilter
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(ContainerFilter.allCases) { option in
+                Toggle(option.title, isOn: Binding(
+                    get: { filter == option },
+                    set: { if $0 { filter = option } }
+                ))
+                .toggleStyle(.button)
+            }
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(.accessoryBar)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show")
+    }
+}
+
 // MARK: - Rows
 
 struct ContainerRow: View {
@@ -106,33 +126,38 @@ struct ContainerRow: View {
 
     var body: some View {
         let pending = store.pending[container.id]
+        let metrics = container.state == .running ? store.metrics(for: container.id) : nil
         HStack(spacing: 10) {
-            StatusIndicator(container: container, pending: pending)
+            HStack(spacing: 10) {
+                StatusIndicator(container: container, pending: pending)
+                    .help(container.status)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(container.displayName)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                    .help(container.name)
-                HStack(spacing: 5) {
-                    Text(container.shortImage)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .layoutPriority(-1)
-                    Text("·")
-                    Text(pending?.progressLabel ?? container.status)
-                        .lineLimit(1)
-                    ForEach(container.publishedPorts.prefix(2), id: \.self) { PortChip(port: $0) }
+                VStack(alignment: .leading, spacing: 2) {
+                    ContainerTitleLine(container: container, maxPorts: 2)
+                    HStack(spacing: 4) {
+                        Text(container.shortImage)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let detail = pending?.progressLabel ?? container.age {
+                            Text("·")
+                            Text(detail)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(container.status)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
+            // Cleanly stopped containers step back so running ones stand out.
+            .opacity(isQuiet(pending) && !hovering ? 0.62 : 1)
 
             Spacer(minLength: 8)
 
             ZStack(alignment: .trailing) {
-                if container.state == .running {
-                    RowMetrics(metrics: store.metrics(for: container.id))
+                if let metrics {
+                    RowMetrics(metrics: metrics, hostMemory: store.engine?.MemTotal)
                         .opacity(hovering ? 0 : 1)
                 }
                 RowActions(container: container, pending: pending)
@@ -140,30 +165,122 @@ struct ContainerRow: View {
             }
             .animation(.easeOut(duration: 0.12), value: hovering)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(container.displayName), \(container.statusLabel)")
+        .accessibilityLabel("\(container.displayName), \(pending?.progressLabel ?? container.statusLabel)")
+        .accessibilityValue(accessibilityValue(metrics))
+    }
+
+    private func isQuiet(_ pending: ContainerAction?) -> Bool {
+        pending == nil && !container.state.isActive && container.severity == 0
+    }
+
+    private func accessibilityValue(_ metrics: ContainerMetrics?) -> String {
+        var parts = [container.shortImage]
+        if let age = container.age { parts.append(age) }
+        if let metrics, metrics.isLive {
+            parts.append("CPU \(Format.percent(metrics.cpu))")
+            parts.append("memory \(Format.bytes(metrics.memory))")
+        }
+        return parts.joined(separator: ", ")
     }
 }
 
-/// Live CPU sparkline + numbers; observes only this container's metrics.
-struct RowMetrics: View {
-    let metrics: ContainerMetrics
+/// The name, then up to `maxPorts` port chips and a "+n" for the rest.
+/// Chips fold into the "+n" before the name truncates.
+struct ContainerTitleLine: View {
+    let container: ContainerSummary
+    var maxPorts = 2
+    var font: Font = .body.weight(.medium)
 
     var body: some View {
-        HStack(spacing: 8) {
-            Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, minimumTop: 100, lineWidth: 1.1)
-                .frame(width: 46, height: 18)
-                .opacity(metrics.points.count > 1 ? 1 : 0)
-            VStack(alignment: .trailing, spacing: 0) {
-                LiveValue(text: metrics.isLive ? Format.percent(metrics.cpu) : "", width: 52, style: .primary)
-                LiveValue(text: metrics.isLive ? Format.bytes(metrics.memory) : "", width: 64)
-                    .font(.caption)
+        let ports = container.publishedPorts
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: min(maxPorts, ports.count), through: 1, by: -1)), id: \.self) { shown in
+                line(ports: Array(ports.prefix(shown)), more: ports.count - shown)
             }
-            .font(.callout)
+            // Last resort: the name truncates, and a "+n" still says there are ports.
+            line(ports: [], more: ports.count)
         }
+    }
+
+    private func line(ports: [PortMapping], more: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(container.displayName)
+                .font(font)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+                .help(container.name)
+            ForEach(ports, id: \.self) { PortChip(port: $0).fixedSize() }
+            if more > 0 {
+                Text("+\(more)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Theme.track))
+                    .fixedSize()
+                    .help(container.publishedPorts.dropFirst(ports.count)
+                        .map { ":\($0.publicPort ?? $0.privatePort)" }.joined(separator: "  "))
+            }
+        }
+    }
+}
+
+/// Two fixed-width rows: CPU sparkline + %, memory bar + bytes. Observes
+/// only this container's metrics.
+struct RowMetrics: View {
+    let metrics: ContainerMetrics
+    let hostMemory: Int64?
+
+    @Environment(\.backgroundProminence) private var prominence
+
+    static let chartWidth: CGFloat = 56
+    static let valueWidth: CGFloat = 54
+
+    var body: some View {
+        // On a selected (accent) row the data hues would vanish; go white.
+        let selected = prominence == .increased
+        let limit = metrics.memoryFraction(hostMemory: hostMemory)
+        let share = hostMemory.flatMap { $0 > 0 ? Double(metrics.memory) / Double($0) : nil }
+        Grid(horizontalSpacing: 6, verticalSpacing: 3) {
+            GridRow {
+                Sparkline(points: metrics.points, value: \.cpu, color: selected ? .white : Theme.cpu,
+                          minimumTop: 100, lineWidth: 1.1)
+                    .frame(width: Self.chartWidth, height: 14)
+                    .opacity(metrics.points.count > 1 ? 1 : 0)
+                LiveValue(text: metrics.isLive ? Format.percent(metrics.cpu) : "", width: Self.valueWidth, style: .primary)
+            }
+            GridRow {
+                MicroBar(
+                    fraction: metrics.isLive ? (limit ?? share) : nil,
+                    tint: selected ? .white : limit.map(Theme.memoryTint) ?? Theme.memory.opacity(0.7),
+                    height: 4
+                )
+                .frame(width: Self.chartWidth, height: 12)
+                LiveValue(text: metrics.isLive ? Format.bytes(metrics.memory) : "", width: Self.valueWidth)
+            }
+        }
+        .font(.caption)
+        .help(help(limit: limit, share: share))
+    }
+
+    private func help(limit: Double?, share: Double?) -> String {
+        guard metrics.isLive else { return "Waiting for stats" }
+        let cpu = "CPU \(Format.percent(metrics.cpu)) (100% = one core)"
+        let memory: String
+        if let limit {
+            memory = "Memory \(Format.bytes(metrics.memory)) of \(Format.bytes(metrics.memoryLimit)) limit (\(Int((limit * 100).rounded()))%)"
+        } else if let share, let hostMemory {
+            memory = "Memory \(Format.bytes(metrics.memory)), \(Format.percent(share * 100)) of \(Format.bytes(hostMemory)) VM memory (no limit set)"
+        } else {
+            memory = "Memory \(Format.bytes(metrics.memory))"
+        }
+        return cpu + "\n" + memory
     }
 }
 
@@ -198,41 +315,59 @@ struct RowActions: View {
 }
 
 struct GroupHeader: View {
+    /// The members currently shown (may be filtered).
     let group: ContainerGroup
     @Environment(DockerStore.self) private var store
     @State private var hovering = false
 
     var body: some View {
+        // The strip and count describe the whole project, not the filtered view.
+        let full = store.groups.first { $0.id == group.id } ?? group
         HStack(spacing: 8) {
-            Image(systemName: group.project == nil ? "shippingbox" : "square.stack.3d.down.right")
-                .foregroundStyle(group.runningCount > 0 ? Theme.sky : .secondary)
-            Text(group.title)
+            Image(systemName: Self.symbol(for: full))
+                .foregroundStyle(Self.tint(for: full))
+                .frame(width: 16)
+            Text(full.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-            Text("\(group.runningCount)/\(group.containers.count)")
-                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+            StatusStrip(containers: full.containers, segmentWidth: 7, height: 5)
+            Text("\(full.runningCount)/\(full.containers.count)")
+                .font(.caption2)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(.quaternary.opacity(0.7)))
-            Spacer()
-            if group.project != nil, hovering {
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 4)
+            if full.project != nil, hovering {
                 HStack(spacing: 0) {
-                    if group.runningCount < group.containers.count {
-                        headerButton("Start All", "play.fill") { store.perform(.start, onGroup: group) }
+                    if full.runningCount < full.containers.count {
+                        headerButton("Start All", "play.fill") { store.perform(.start, onGroup: full) }
                     }
-                    if group.runningCount > 0 {
-                        headerButton("Stop All", "stop.fill") { store.perform(.stop, onGroup: group) }
-                        headerButton("Restart All", "arrow.clockwise") { store.perform(.restart, onGroup: group) }
+                    if full.runningCount > 0 {
+                        headerButton("Stop All", "stop.fill") { store.perform(.stop, onGroup: full) }
+                        headerButton("Restart All", "arrow.clockwise") { store.perform(.restart, onGroup: full) }
                     }
                 }
                 .transition(.opacity)
             }
         }
+        .frame(minHeight: 22)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu { GroupMenu(group: group) }
+        .contextMenu { GroupMenu(group: full) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(full.title), \(full.runningCount) of \(full.containers.count) running")
+    }
+
+    static func symbol(for group: ContainerGroup) -> String {
+        let active = group.containers.contains { $0.state.isActive }
+        if group.project == nil { return active ? "shippingbox.fill" : "shippingbox" }
+        return active ? "square.stack.3d.down.right.fill" : "square.stack.3d.down.right"
+    }
+
+    /// The worst member's status color; plain secondary when all are cleanly stopped.
+    static func tint(for group: ContainerGroup) -> Color {
+        guard let worst = group.worst, worst.state.isActive || worst.severity > 0 else { return .secondary }
+        return worst.statusColor
     }
 
     private func headerButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

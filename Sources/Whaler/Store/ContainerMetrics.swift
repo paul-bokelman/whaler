@@ -45,6 +45,11 @@ final class ContainerMetrics {
             write = rate(sample.blockWrite, previous.blockWrite)
         }
         let first = previous == nil
+        // Resuming after a pause: the old history has a hole in it, and a
+        // line drawn across the hole would invent data. Start fresh.
+        if first, let last = points.last, sample.time.timeIntervalSince(last.time) > 5 {
+            points = []
+        }
         previous = sample
 
         cpu = first || !isLive ? sample.cpuPercent : cpu * 0.6 + sample.cpuPercent * 0.4
@@ -59,6 +64,8 @@ final class ContainerMetrics {
 
         points.append(Point(time: sample.time, cpu: sample.cpuPercent, memory: Double(sample.memoryUsed),
                             rx: rx, tx: tx, read: read, write: write))
+        let horizon = sample.time.addingTimeInterval(-Double(Self.capacity))
+        if let stale = points.firstIndex(where: { $0.time >= horizon }), stale > 0 { points.removeFirst(stale) }
         if points.count > Self.capacity { points.removeFirst(points.count - Self.capacity) }
     }
 
@@ -73,5 +80,13 @@ final class ContainerMetrics {
         points = []
         cpu = 0
         memory = 0
+    }
+
+    /// Memory against a limit someone actually set. Docker reports the VM's
+    /// total memory as the "limit" when there is none, which isn't one.
+    func memoryFraction(hostMemory: Int64?) -> Double? {
+        guard memoryLimit > 0 else { return nil }
+        if let hostMemory, memoryLimit >= hostMemory - 64 * 1024 * 1024 { return nil }
+        return min(1, Double(memory) / Double(memoryLimit))
     }
 }

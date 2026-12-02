@@ -17,15 +17,15 @@ final class LogSession {
     @ObservationIgnored private var buffer: [LogLine] = []
     @ObservationIgnored private var flushScheduled = false
 
-    func run(client: DockerClient?, id: String, tail: Int) async {
+    func run(_ stream: AsyncThrowingStream<[LogLine], Error>?) async {
         lines = []
         buffer = []
         generation += 1
         isLoading = true
         error = nil
-        guard let client else { return }
+        guard let stream else { return }
         do {
-            for try await batch in client.logs(id, tail: tail) {
+            for try await batch in stream {
                 append(batch)
             }
         } catch is CancellationError {
@@ -128,7 +128,7 @@ struct LogsView: View {
         .task(id: "\(container.id)|\(container.state == .running)|\(tail)") {
             follow = true
             unseen = 0
-            await session.run(client: store.client, id: container.id, tail: tail)
+            await session.run(store.logs(container.id, tail: tail))
         }
     }
 

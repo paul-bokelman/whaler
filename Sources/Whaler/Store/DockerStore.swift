@@ -96,6 +96,9 @@ final class DockerStore {
     private(set) var client: DockerClient?
 
     @ObservationIgnored private var metricsByID: [String: ContainerMetrics] = [:]
+    #if DEBUG
+    @ObservationIgnored var fixture: Fixture?
+    #endif
     @ObservationIgnored private var statsTasks: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var visibleSurfaces = Set<String>()
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -422,6 +425,30 @@ final class DockerStore {
         WindowModel.shared.show(container: match.id, tab: environment["WHALER_TAB"].flatMap(DetailTab.init(rawValue:)))
     }
 
+    // MARK: - Loads for views
+
+    func inspect(_ id: String) async throws -> ContainerDetail {
+        #if DEBUG
+        if let fixture { return try fixture.detail(for: id) }
+        #endif
+        guard let client else { throw DockerError.noEngine }
+        return try await client.inspect(id)
+    }
+
+    func logs(_ id: String, tail: Int) -> AsyncThrowingStream<[LogLine], Error>? {
+        #if DEBUG
+        if let fixture { return fixture.logs(for: id) }
+        #endif
+        return client?.logs(id, tail: tail)
+    }
+
+    func diskUsage() async -> DiskUsage? {
+        #if DEBUG
+        if let fixture { return fixture.diskUsage }
+        #endif
+        return try? await client?.diskUsage()
+    }
+
     // MARK: - Feedback
 
     func show(_ text: String, isError: Bool = true) {
@@ -444,3 +471,27 @@ final class DockerStore {
         NSWorkspace.shared.open(url)
     }
 }
+
+#if DEBUG
+extension DockerStore {
+    /// Fills the store with demo data (no engine) for offscreen snapshots.
+    func loadFixture(_ fixture: Fixture) {
+        self.fixture = fixture
+        connection = .connected
+        endpoint = DockerEndpoint(path: "~/.colima/default/docker.sock", name: "Colima")
+        engine = fixture.engine
+        containers = fixture.containers
+        groups = ContainerGroup.make(from: fixture.containers)
+        images = fixture.images
+        volumes = fixture.volumes
+        volumeUsage = fixture.volumeUsage
+        hasLoadedImages = true
+        hasLoadedVolumes = true
+        for (id, samples) in fixture.samples {
+            let metrics = metrics(for: id)
+            metrics.reset()
+            samples.forEach(metrics.record)
+        }
+    }
+}
+#endif

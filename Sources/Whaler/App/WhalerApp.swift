@@ -11,6 +11,12 @@ enum Main {
             try IconRenderer.renderIconset(to: URL(filePath: arguments[index + 1]))
             return
         }
+        #if DEBUG
+        if let index = arguments.firstIndex(of: "--snapshots"), arguments.count > index + 1 {
+            Snapshots.run(directory: arguments[index + 1], filter: arguments.count > index + 2 ? arguments[index + 2] : nil)
+            return
+        }
+        #endif
         WhalerApp.main()
     }
 }

@@ -141,6 +141,50 @@ public struct ContainerSummary: Decodable, Identifiable, Hashable, Sendable {
         return ![0, 130, 137, 143].contains(code)
     }
 
+    /// Docker's relative age, compacted: "Up 2 hours (healthy)" → "2h",
+    /// "Exited (0) 3 weeks ago" → "3w ago", "Up Less than a second" → "now".
+    public var age: String? {
+        var text = status
+        if let paren = text.firstIndex(of: "(") , state != .exited, state != .dead, state != .restarting {
+            text = String(text[..<paren])
+        }
+        let words = text.replacingOccurrences(of: #"\(.*?\)"#, with: "", options: .regularExpression)
+            .split(separator: " ").map { $0.lowercased() }
+        guard let first = words.first, ["up", "exited", "restarting", "dead"].contains(first) else { return nil }
+        let rest = Array(words.dropFirst())
+        let ago = rest.last == "ago"
+        let span = ago ? Array(rest.dropLast()) : rest
+        guard let short = Self.compact(span) else { return nil }
+        return ago && short != "now" ? "\(short) ago" : short
+    }
+
+    private static func compact(_ words: [String]) -> String? {
+        let joined = words.joined(separator: " ")
+        if joined.isEmpty { return nil }
+        if joined.hasPrefix("less than") { return "now" }
+        let units: [(String, String)] = [("second", "s"), ("minute", "m"), ("hour", "h"), ("day", "d"), ("week", "w"), ("month", "mo"), ("year", "y")]
+        guard let unit = units.first(where: { joined.contains($0.0) })?.1 else { return nil }
+        let count = words.first.flatMap(Int.init) ?? 1   // "about an hour", "a minute"
+        return "\(count)\(unit)"
+    }
+
+    /// Ordering for "worst first": 0 healthy … 4 failing.
+    public var severity: Int {
+        switch state {
+        case .dead: 4
+        case .exited: exitedWithError ? 4 : 0
+        case .restarting: 3
+        case .running:
+            switch health {
+            case .unhealthy: 3
+            case .starting: 2
+            default: 1
+            }
+        case .paused, .removing: 2
+        case .created, .unknown: 0
+        }
+    }
+
     /// Host-published ports, deduplicated across IPv4/IPv6 bindings.
     public var publishedPorts: [PortMapping] {
         var seen = Set<String>()

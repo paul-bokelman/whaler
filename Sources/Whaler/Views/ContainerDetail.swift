@@ -156,12 +156,12 @@ private struct StatsGrid: View {
                 StatCard(title: "CPU", symbol: "cpu", color: Theme.cpu,
                          value: metrics.isLive ? Format.percent(metrics.cpu) : "–",
                          detail: "of \(cores * 100)% · \(cores) cores") {
-                    Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, floor: 10, lineWidth: 1.6)
+                    Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, minimumTop: 100, lineWidth: 1.6)
                 }
                 StatCard(title: "Memory", symbol: "memorychip", color: Theme.memory,
                          value: metrics.isLive ? Format.bytes(metrics.memory) : "–",
                          detail: metrics.memoryLimit > 0 ? "of \(Format.bytes(metrics.memoryLimit)) · \(Format.percent(Double(metrics.memory) / Double(metrics.memoryLimit) * 100))" : "") {
-                    Sparkline(points: metrics.points, value: \.memory, color: Theme.memory, floor: 16 * 1024 * 1024, lineWidth: 1.6)
+                    Sparkline(points: metrics.points, value: \.memory, color: Theme.memory, minimumTop: 64 * 1024 * 1024, lineWidth: 1.6)
                 }
                 StatCard(title: "Network", symbol: "arrow.up.arrow.down", color: Theme.netIn,
                          value: "↓ \(Format.rate(metrics.rxRate))",
@@ -233,8 +233,8 @@ private struct DualSparkline: View {
         let peak = points.map { max($0[keyPath: first], $0[keyPath: second]) }.max() ?? 0
         let top = Sparkline.niceCeiling(max(1024, peak * 1.15))
         ZStack {
-            Sparkline(points: points, value: first, color: colors.0, floor: top, lineWidth: 1.4)
-            Sparkline(points: points, value: second, color: colors.1, floor: top, lineWidth: 1.4)
+            Sparkline(points: points, value: first, color: colors.0, minimumTop: top, lineWidth: 1.4)
+            Sparkline(points: points, value: second, color: colors.1, minimumTop: top, lineWidth: 1.4)
         }
     }
 }
@@ -259,9 +259,8 @@ struct InspectView: View {
             }
         }
         .task(id: "\(container.id)|\(container.state.rawValue)") {
-            guard let client = store.client else { return }
             do {
-                detail = try await client.inspect(container.id)
+                detail = try await store.inspect(container.id)
                 error = nil
             } catch {
                 self.error = error.localizedDescription

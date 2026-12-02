@@ -237,3 +237,32 @@ struct LiveTests {
         await #expect(throws: DockerError.self) { try await client.inspect("no-such-container-whaler") }
     }
 }
+
+@Suite("Container age")
+struct AgeTests {
+    private func container(_ state: String, _ status: String) throws -> ContainerSummary {
+        let json = #"{"Id":"x","Names":["/x"],"Image":"i","State":"\#(state)","Status":"\#(status)"}"#
+        return try JSONDecoder().decode(ContainerSummary.self, from: Data(json.utf8))
+    }
+
+    @Test(arguments: [
+        ("running", "Up 2 hours (healthy)", "2h"),
+        ("running", "Up About an hour", "1h"),
+        ("running", "Up Less than a second", "now"),
+        ("running", "Up 14 minutes (health: starting)", "14m"),
+        ("paused", "Up 3 days (Paused)", "3d"),
+        ("exited", "Exited (0) 3 weeks ago", "3w ago"),
+        ("exited", "Exited (137) 40 seconds ago", "40s ago"),
+        ("restarting", "Restarting (1) 8 seconds ago", "8s ago"),
+        ("created", "Created", nil),
+    ])
+    func compacts(state: String, status: String, expected: String?) throws {
+        #expect(try container(state, status).age == expected)
+    }
+
+    @Test func severityOrdersWorstFirst() throws {
+        #expect(try container("exited", "Exited (1) 1 minute ago").severity > container("running", "Up 1 minute (unhealthy)").severity)
+        #expect(try container("running", "Up 1 minute (unhealthy)").severity > container("running", "Up 1 minute").severity)
+        #expect(try container("exited", "Exited (0) 1 minute ago").severity == 0)
+    }
+}

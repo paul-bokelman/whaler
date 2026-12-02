@@ -304,7 +304,7 @@ private struct MenuRowMetrics: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, floor: 5, lineWidth: 1)
+            Sparkline(points: metrics.points, value: \.cpu, color: Theme.cpu, minimumTop: 100, lineWidth: 1)
                 .frame(width: 34, height: 14)
                 .opacity(metrics.points.count > 1 ? 1 : 0)
             LiveValue(text: metrics.isLive ? Format.percent(metrics.cpu) : "", width: 40, style: .primary)

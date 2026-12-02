@@ -435,8 +435,7 @@ struct CleanupView: View {
     }
 
     private func load() async {
-        guard let client = store.client else { return }
-        usage = try? await client.diskUsage()
+        usage = await store.diskUsage()
     }
 
     private func prune(_ target: DockerClient.PruneTarget) {

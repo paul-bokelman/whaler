@@ -164,7 +164,7 @@ struct LogsView: View {
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
         .controlSize(.small)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 18)
         .padding(.vertical, 7)
     }
 }
@@ -193,7 +193,7 @@ struct LogTextView: NSViewRepresentable {
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 10, height: 10)
+        textView.textContainerInset = NSSize(width: 13, height: 10)
         textView.isAutomaticLinkDetectionEnabled = false
         textView.linkTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
         scrollView.drawsBackground = false
